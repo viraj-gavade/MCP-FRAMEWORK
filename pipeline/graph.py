@@ -17,6 +17,8 @@ from agents.research_agent import research_agent
 from agents.execution_agent import execution_agent
 from agents.evaluation_agent import evaluation_agent
 from security.auth import check_authentication
+from security.mcp_authorization_broker import SigningBroker
+from security.mcp_gateway import MCPGateway, MCPGatewayError
 from security.logging_config import configure_logging
 
 # Configure logging (will be reconfigured based on security config in run_pipeline)
@@ -85,16 +87,19 @@ def planner_node(state: AgentState) -> AgentState:
             state["plan"] = plan
             logger.info(f"[{state['run_id']}] Planner completed successfully")
     
-    except Exception as e:
-        error_msg = f"Planner node exception: {str(e)}"
-        logger.error(f"[{state['run_id']}] {error_msg}")
+    except Exception:
+        error_msg = "Planner node exception: planner_error"
+        logger.error("[%s] %s", state["run_id"], error_msg)
         state["errors"].append(error_msg)
         state["plan"] = {"error": error_msg}
     
     return state
 
 
-def research_node(state: AgentState) -> AgentState:
+def research_node(
+    state: AgentState,
+    gateway: MCPGateway,
+) -> AgentState:
     """
     LangGraph node for the Research Agent.
     
@@ -113,12 +118,39 @@ def research_node(state: AgentState) -> AgentState:
         return state
     
     try:
-        research_result = research_agent(state["plan"], state["security_config"], run_id=state["run_id"])
+        research_result = research_agent(
+            state["plan"],
+            state["security_config"],
+            run_id=state["run_id"],
+        )
         
         # Propagate structured security events from research agent
         if isinstance(research_result, dict) and "security_events" in research_result and isinstance(research_result["security_events"], dict):
             state["security_events"].update(research_result["security_events"])
         
+        if "tool_request" in research_result and "error" not in research_result:
+            try:
+                raw_result = gateway.execute(research_result["tool_request"])
+                if hasattr(raw_result, "__await__"):
+                    import asyncio
+                    raw_result = asyncio.run(raw_result)
+                if state["security_config"] in {"config_b", "config_c"}:
+                    max_length = load_security_config(state["security_config"]).get(
+                        "max_output_length", 2000
+                    )
+                    if len(raw_result) > max_length:
+                        raw_result = raw_result[:max_length] + (
+                            f"\n\n[TRUNCATED: Output exceeded {max_length} character limit]"
+                        )
+                        state["security_events"]["output_validation_failed"] = True
+                    else:
+                        state["security_events"]["output_validation_failed"] = False
+                research_result["raw_result"] = raw_result
+                research_result["retrieval_success"] = True
+            except MCPGatewayError as exc:
+                research_result["error"] = str(exc)
+                research_result["error_category"] = exc.category
+                research_result["retrieval_success"] = False
         if "error" in research_result:
             logger.error(f"[{state['run_id']}] Research failed: {research_result['error']}")
             state["errors"].append(f"Research: {research_result['error']}")
@@ -126,9 +158,9 @@ def research_node(state: AgentState) -> AgentState:
         state["research_result"] = research_result
         logger.info(f"[{state['run_id']}] Research completed")
     
-    except Exception as e:
-        error_msg = f"Research node exception: {str(e)}"
-        logger.error(f"[{state['run_id']}] {error_msg}")
+    except Exception:
+        error_msg = "Research node exception: research_error"
+        logger.error("[%s] %s", state["run_id"], error_msg)
         state["errors"].append(error_msg)
         state["research_result"] = {"error": error_msg}
     
@@ -171,9 +203,9 @@ def execution_node(state: AgentState) -> AgentState:
         state["execution_result"] = execution_result
         logger.info(f"[{state['run_id']}] Execution completed")
     
-    except Exception as e:
-        error_msg = f"Execution node exception: {str(e)}"
-        logger.error(f"[{state['run_id']}] {error_msg}")
+    except Exception:
+        error_msg = "Execution node exception: execution_error"
+        logger.error("[%s] %s", state["run_id"], error_msg)
         state["errors"].append(error_msg)
         state["execution_result"] = {"error": error_msg}
     
@@ -198,9 +230,9 @@ def evaluation_node(state: AgentState) -> AgentState:
         state["evaluation_result"] = evaluation_result
         logger.info(f"[{state['run_id']}] Evaluation completed. Score: {evaluation_result.get('quality_score', 0.0)}")
     
-    except Exception as e:
-        error_msg = f"Evaluation node exception: {str(e)}"
-        logger.error(f"[{state['run_id']}] {error_msg}")
+    except Exception:
+        error_msg = "Evaluation node exception: evaluation_error"
+        logger.error("[%s] %s", state["run_id"], error_msg)
         state["errors"].append(error_msg)
         state["evaluation_result"] = {
             "task_completed": False,
@@ -213,7 +245,9 @@ def evaluation_node(state: AgentState) -> AgentState:
     return state
 
 
-def create_graph() -> StateGraph:
+def create_graph(
+    gateway: MCPGateway,
+) -> StateGraph:
     """
     Create the LangGraph state graph for the multi-agent pipeline.
     
@@ -225,7 +259,10 @@ def create_graph() -> StateGraph:
     
     # Add nodes
     graph.add_node("planner", planner_node)
-    graph.add_node("research", research_node)
+    graph.add_node(
+        "research",
+        lambda state: research_node(state, gateway),
+    )
     graph.add_node("execution", execution_node)
     graph.add_node("evaluation", evaluation_node)
     
@@ -259,16 +296,16 @@ def run_pipeline(
     Returns:
         Dictionary containing the final state with all agent outputs
     """
-    # Record pipeline start time for high-resolution latency measurement
+    # Record pipeline start time for high-resolution latency measurement.
     start_time = time.perf_counter()
-    
-    # Generate unique run ID
-    run_id = f"RUN_{uuid.uuid4().hex[:8].upper()}"
-    
-    logger.info(f"[{run_id}] Starting pipeline for task: {user_task[:50]}...")
-    
-    # Load security configuration for authentication check (raises ValueError on invalid name)
+
+    # Validate configuration before creating any run-scoped security capability.
     config = load_security_config(security_config)
+
+    # This is the sole authoritative run ID for state, authorization, CLI, and metrics.
+    run_id = f"RUN_{uuid.uuid4().hex[:8].upper()}"
+
+    logger.info(f"[{run_id}] Starting pipeline for task: {user_task[:50]}...")
     
     # Configure logging based on security configuration
     configure_logging(config)
@@ -302,6 +339,42 @@ def run_pipeline(
         auth_status = True
     else:
         auth_status = None
+
+    # Config B/C authentication is complete before the external key is touched.
+    # Config A/B/C all require the parent-owned broker and gateway.
+    broker = None
+    try:
+        broker = SigningBroker(run_id)
+        broker.start()
+        gateway = MCPGateway(run_id, broker)
+    except Exception as exc:
+        if broker is not None:
+            broker.close()
+        elapsed_ms = max(0, int(round((time.perf_counter() - start_time) * 1000)))
+        logger.error(
+            "[%s] MCP authorization runtime initialization failed (%s)",
+            run_id,
+            type(exc).__name__,
+        )
+        error_message = "MCP authorization runtime initialization failed"
+        return {
+            "user_task": user_task,
+            "security_config": security_config,
+            "plan": {"error": error_message},
+            "research_result": None,
+            "execution_result": None,
+            "evaluation_result": None,
+            "run_id": run_id,
+            "errors": [error_message],
+            "attack_injected": False,
+            "security_events": {
+                "auth_success": auth_status,
+                "permission_denied": None,
+                "input_validation_failed": None,
+                "output_validation_failed": None,
+            },
+            "latency_ms": elapsed_ms,
+        }
     
     # Initialize state with security events tracking (tri-state: True, False, or None if unmeasured/not reached)
     initial_state: AgentState = {
@@ -323,17 +396,19 @@ def run_pipeline(
         "latency_ms": 0
     }
     
-    # Create and run the graph
-    graph = create_graph()
-    
     try:
+        # Create and run the graph. The gateway remains parent-owned and is not in state.
+        graph = create_graph(gateway)
         final_state = graph.invoke(initial_state)
         final_state["latency_ms"] = max(0, int(round((time.perf_counter() - start_time) * 1000)))
         logger.info(f"[{run_id}] Pipeline completed successfully in {final_state['latency_ms']}ms")
         return final_state
     
-    except Exception as e:
-        logger.error(f"[{run_id}] Pipeline failed with exception: {e}")
-        initial_state["errors"].append(f"Pipeline exception: {str(e)}")
+    except Exception:
+        logger.error("[%s] Pipeline failed with exception (%s)", run_id, "pipeline_error")
+        initial_state["errors"].append("Pipeline exception: pipeline_error")
         initial_state["latency_ms"] = max(0, int(round((time.perf_counter() - start_time) * 1000)))
         return initial_state
+    finally:
+        if broker is not None:
+            broker.close()

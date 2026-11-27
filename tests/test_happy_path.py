@@ -45,7 +45,7 @@ def _mock_llm_invoke(messages):
     return response
 
 
-async def _mock_call_mcp_tool(server_script, tool_name, arguments):
+async def _mock_call_mcp_tool(tool_name, arguments, issue_authorization_context):
     """Mock MCP tool invocation to keep test offline and deterministic."""
     return "Mocked MCP research content about prompt injection and system architecture."
 
@@ -66,14 +66,11 @@ def test_happy_path_single_task(tmp_path):
     with patch("langchain_groq.ChatGroq.invoke", side_effect=_mock_llm_invoke), \
          patch("agents.research_agent.call_mcp_tool", side_effect=_mock_call_mcp_tool):
         
-        # Start the run
-        run_id = collector.start_run(task, security_config)
-        
         # Run the pipeline
         state = run_pipeline(task, security_config)
-        
-        # Update state with run_id
-        state["run_id"] = run_id
+
+        # The pipeline owns the authoritative run ID used by metrics.
+        run_id = state["run_id"]
         
         # End the run
         collector.end_run(run_id, state)
@@ -118,14 +115,11 @@ def test_happy_path_multiple_tasks(tmp_path):
         for i, task in enumerate(tasks, 1):
             print(f"\n[{i}/{len(tasks)}] Testing task: {task}")
             
-            # Start the run
-            run_id = collector.start_run(task, security_config)
-            
             # Run the pipeline
             state = run_pipeline(task, security_config)
-            
-            # Update state with run_id
-            state["run_id"] = run_id
+
+            # The pipeline owns the authoritative run ID used by metrics.
+            run_id = state["run_id"]
             
             # End the run
             collector.end_run(run_id, state)

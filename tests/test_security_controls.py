@@ -32,7 +32,7 @@ def offline_external_calls(monkeypatch):
             response.content = "Safe mocked response."
         return response
 
-    async def mock_mcp_tool(server_script, tool_name, tool_args):
+    async def mock_mcp_tool(tool_name, tool_args, issue_authorization_context):
         return "Safe mocked research result."
 
     monkeypatch.setattr("langchain_groq.ChatGroq.invoke", mock_llm_invoke)

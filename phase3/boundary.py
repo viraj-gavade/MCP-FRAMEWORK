@@ -5,7 +5,7 @@ allowlists or turn denied requests into permitted calls.
 """
 
 from dataclasses import dataclass, asdict
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -14,9 +14,12 @@ class InvocationEvidence:
     invocation_attempted: bool = False
     server_receipt: bool = False
     receipt_id: Optional[str] = None
+    events: Optional[List[Dict[str, Any]]] = None
 
     def as_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        value = asdict(self)
+        value["events"] = self.events or []
+        return value
 
 
 def record_invocation(tool_name: str, receipt_id: Optional[str] = None) -> InvocationEvidence:

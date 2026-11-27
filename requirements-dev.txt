@@ -1,0 +1,21 @@
+# Runtime dependencies
+-r requirements.txt
+
+# Pins for the verified Python 3.13 development environment. The application
+# uses the MCP 1.x FastMCP import path; the runtime lower bound alone permits
+# incompatible MCP 2.x releases.
+groq==1.7.0
+langchain==1.5.2
+langchain-groq==1.2.1
+langgraph==1.2.24
+langsmith==0.16.2
+mcp==1.9.2
+pydantic==2.11.10
+httpx==0.28.1
+python-dotenv==1.2.4
+pyyaml==6.0.4
+cryptography==50.0.2
+
+# Reproducible test tooling for the Python 3.13 development environment.
+pytest==8.3.5
+pytest-asyncio==0.24.0

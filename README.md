@@ -25,7 +25,7 @@ This research project builds a multi-agent AI system using LangGraph + Groq + MC
 
 ## Tech Stack
 
-- **Python 3.10+**
+- **Python 3.10+** (Python 3.13.13 is the verified development version)
 - **LangGraph** — multi-agent orchestration as a directed state graph
 - **LangChain + langchain-groq** — LLM integration
 - **Groq API** — LLM inference (model: openai/gpt-oss-120b)
@@ -113,7 +113,7 @@ mcp-security-framework/
 
 ### Prerequisites
 
-- Python 3.10 or higher
+- Python 3.10 or higher (Python 3.13.13 is the verified development version)
 - Groq API key (free tier available at https://console.groq.com/)
 - LangSmith API key (optional, for tracing)
 - AUTH_SECRET (system secret configured in environment for server-side authentication verification)
@@ -138,12 +138,27 @@ mcp-security-framework/
    source venv/bin/activate
    ```
 
-3. **Install dependencies**
+   On Windows PowerShell, activate it with:
+   ```powershell
+   .\venv\Scripts\Activate.ps1
+   ```
+
+   On Windows Command Prompt, activate it with:
+   ```bat
+   venv\Scripts\activate.bat
+   ```
+
+3. **Install runtime dependencies**
    ```bash
    pip install -r requirements.txt
    ```
 
-4. **Configure environment variables**
+4. **Install development and test dependencies**
+   ```bash
+   pip install -r requirements-dev.txt
+   ```
+
+5. **Configure environment variables**
    
    Create a `.env` file in the project root:
    ```env
@@ -307,6 +322,11 @@ Results are automatically logged to `results/raw_results.csv` with the following
 ### Run all tests
 ```bash
 python -m pytest tests/ -v
+```
+
+The focused Phase 3/security/MCP integration suite is:
+```bash
+python -m pytest tests/test_phase3.py tests/test_security_controls.py tests/test_mcp_integration.py -q
 ```
 
 ### Run security control tests

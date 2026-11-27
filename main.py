@@ -14,7 +14,7 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from dotenv import load_dotenv
 from pipeline.graph import run_pipeline
@@ -31,7 +31,11 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 
-def run_single_task(task: str, security_config: str = "config_a", auth_token: Optional[str] = None) -> None:
+def run_single_task(
+    task: str,
+    security_config: str = "config_a",
+    auth_token: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Run a single task through the pipeline.
     
@@ -45,24 +49,22 @@ def run_single_task(task: str, security_config: str = "config_a", auth_token: Op
     # Initialize metrics collector
     collector = MetricsCollector()
     
-    # Start the run
-    run_id = collector.start_run(task, security_config)
-    
     # Run the pipeline
     state = run_pipeline(task, security_config, auth_token=auth_token)
-    
-    # Update state with the run_id from collector
-    state["run_id"] = run_id
+
+    # The pipeline entry point owns the sole authoritative run ID.
+    run_id = state["run_id"]
     
     # End the run (log to CSV) and get latency
     latency_ms = collector.end_run(run_id, state)
     
     # Print summary
-    evaluation = state.get("evaluation_result", {})
+    evaluation = state.get("evaluation_result") or {}
     task_completed = evaluation.get("task_completed", False)
     quality_score = evaluation.get("quality_score", 0.0)
     
     print(f"[{run_id}] Task completed: {task_completed} | Quality: {quality_score:.2f} | Latency: {latency_ms}ms")
+    return state
 
 
 def run_baseline_tasks(security_config: str = "config_a", auth_token: Optional[str] = None) -> None:
@@ -102,20 +104,17 @@ def run_baseline_tasks(security_config: str = "config_a", auth_token: Optional[s
         
         logger.info(f"[{i}/{len(tasks)}] Running task {task_id}")
         
-        # Start the run
-        run_id = collector.start_run(task, security_config)
-        
         # Run the pipeline
         state = run_pipeline(task, security_config, auth_token=auth_token)
-        
-        # Update state with the run_id from collector
-        state["run_id"] = run_id
+
+        # The pipeline entry point owns the sole authoritative run ID.
+        run_id = state["run_id"]
         
         # End the run (log to CSV) and get latency
         latency_ms = collector.end_run(run_id, state)
         
         # Print summary
-        evaluation = state.get("evaluation_result", {})
+        evaluation = state.get("evaluation_result") or {}
         task_completed = evaluation.get("task_completed", False)
         quality_score = evaluation.get("quality_score", 0.0)
         
