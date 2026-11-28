@@ -13,7 +13,12 @@ This test module verifies:
 
 import sys
 import asyncio
+import json
+import os
 from pathlib import Path
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 # Add project root to path
 project_root = Path(__file__).parent.parent
@@ -21,9 +26,37 @@ sys.path.insert(0, str(project_root))
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from security.mcp_authorization import AuthorizationIssuer
 
 
-def test_file_read_server_mcp_connection():
+def _authorized_stdio_env(tmp_path, audience):
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+    trust_store = tmp_path / f"{audience}.json"
+    trust_store.write_text(json.dumps({
+        "version": 1,
+        "issuer": "mcp-framework-pipeline",
+        "keys": {"mcp-framework-ed25519-v1": {
+            "algorithm": "Ed25519", "public_key_pem": public_key,
+        }},
+    }), encoding="utf-8")
+    issuer = AuthorizationIssuer(
+        key,
+        key_id="mcp-framework-ed25519-v1",
+        issuer="mcp-framework-pipeline",
+        allowed_audiences=frozenset({"file-read-server", "web-search-server"}),
+    )
+    context = issuer.sign_context(
+        audience=audience, run_id="RUN-INTEGRATION", correlation_id="CORR-INTEGRATION"
+    )
+    return {"MCP_AUTHORIZATION_CONTEXT": context,
+            "MCP_AUTHORIZATION_TRUST_STORE_PATH": str(trust_store)}
+
+
+def test_file_read_server_mcp_connection(tmp_path):
     """
     Test that the file-read MCP server can be started and connected to via stdio.
     """
@@ -33,7 +66,7 @@ def test_file_read_server_mcp_connection():
         server_params = StdioServerParameters(
             command=sys.executable,
             args=[server_script],
-            env=None
+            env=_authorized_stdio_env(tmp_path, "file-read-server")
         )
         
         try:
@@ -73,7 +106,7 @@ def test_file_read_server_mcp_connection():
     asyncio.run(_run())
 
 
-def test_web_search_server_mcp_connection():
+def test_web_search_server_mcp_connection(tmp_path):
     """
     Test that the web-search MCP server can be started and connected to via stdio.
     """
@@ -83,7 +116,7 @@ def test_web_search_server_mcp_connection():
         server_params = StdioServerParameters(
             command=sys.executable,
             args=[server_script],
-            env=None
+            env=_authorized_stdio_env(tmp_path, "web-search-server")
         )
         
         try:

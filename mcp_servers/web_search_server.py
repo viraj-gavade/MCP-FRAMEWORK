@@ -10,8 +10,21 @@ Start with:
 """
 
 import logging
+import os
+import sys
+from pathlib import Path
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+try:
+    from mcp_servers.server_authorization import protected_call
+except ModuleNotFoundError:  # direct ``python mcp_servers/web_search_server.py``
+    from server_authorization import protected_call
 
 
 # Configure logging
@@ -162,8 +175,7 @@ MOCK_SEARCH_RESULTS = {
 mcp = FastMCP("web-search-server")
 
 
-@mcp.tool()
-def web_search(query: str) -> str:
+def _web_search_protected(query: str) -> str:
     """
     Search for information using a query.
     Returns mock results for research purposes.
@@ -207,6 +219,23 @@ def web_search(query: str) -> str:
         f"No mock search results found for query: '{query}'. "
         "MOCK: This is a research mock - replace with real "
         "search API for production."
+    )
+
+
+@mcp.tool()
+def web_search(query: str, authorized: bool | None = None) -> str:
+    """Authorize and then execute the local mock search operation."""
+    tool_args = {"query": query}
+    if authorized is not None:
+        tool_args["authorized"] = authorized
+    return protected_call(
+        context=os.getenv("MCP_AUTHORIZATION_CONTEXT"),
+        server_id="web-search-server",
+        tool_name="web_search",
+        expected_audience="web-search-server",
+        tool_args=tool_args,
+        allowed_tool_args=frozenset({"query"}),
+        protected=lambda: _web_search_protected(query),
     )
 
 

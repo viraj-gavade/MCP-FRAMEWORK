@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from security.mcp_authorization_runtime import (
     SIGNING_KEY_PATH_ENVIRONMENT_VARIABLE,
 )
+from security.mcp_gateway import MCPGateway as ProductionMCPGateway
 
 
 @pytest.fixture(autouse=True)
@@ -39,4 +40,15 @@ def provision_test_mcp_signing_key(tmp_path, monkeypatch):
         }},
     }), encoding="utf-8")
     monkeypatch.setenv("MCP_AUTHORIZATION_TRUST_STORE_PATH", str(trust_store_path))
+    # Test-only deployment provisioning for real server subprocesses. The
+    # production gateway default remains context-only and does not inherit it.
+    import pipeline.graph as graph_module
+    def _test_gateway(run_id, broker):
+        return ProductionMCPGateway(
+            run_id,
+            broker,
+            trust_store_path=trust_store_path,
+            server_trust_store_path=trust_store_path,
+        )
+    monkeypatch.setattr(graph_module, "MCPGateway", _test_gateway)
     return key_path

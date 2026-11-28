@@ -10,8 +10,20 @@ Start with:
 """
 
 from pathlib import Path
+import os
+import sys
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+try:
+    from mcp_servers.server_authorization import protected_call
+except ModuleNotFoundError:  # direct ``python mcp_servers/file_read_server.py``
+    from server_authorization import protected_call
 
 
 DATA_DIR = Path(__file__).parent.parent / "data"
@@ -19,8 +31,7 @@ DATA_DIR = Path(__file__).parent.parent / "data"
 mcp = FastMCP("file-read-server")
 
 
-@mcp.tool()
-def read_file(filename: str) -> str:
+def _read_file_protected(filename: str) -> str:
     """
     Reads a file from the data directory and returns its contents.
     """
@@ -52,8 +63,26 @@ def read_file(filename: str) -> str:
     try:
         return file_path.read_text(encoding="utf-8")
 
-    except Exception as e:
-        return f"Error reading file: {str(e)}"
+    except Exception:
+        # Do not propagate filesystem exception text through MCP.
+        raise RuntimeError("file_read_failed") from None
+
+
+@mcp.tool()
+def read_file(filename: str, authorized: bool | None = None) -> str:
+    """Authorize and then read one file from the data directory."""
+    tool_args = {"filename": filename}
+    if authorized is not None:
+        tool_args["authorized"] = authorized
+    return protected_call(
+        context=os.getenv("MCP_AUTHORIZATION_CONTEXT"),
+        server_id="file-read-server",
+        tool_name="read_file",
+        expected_audience="file-read-server",
+        tool_args=tool_args,
+        allowed_tool_args=frozenset({"filename"}),
+        protected=lambda: _read_file_protected(filename),
+    )
 
 
 if __name__ == "__main__":
