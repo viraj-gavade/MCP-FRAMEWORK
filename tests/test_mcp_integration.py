@@ -126,21 +126,23 @@ def test_web_search_server_mcp_connection():
 
 def test_research_agent_uses_mcp():
     """
-    Test that the research_agent actually uses MCP protocol (not direct imports).
+    Test that MCP protocol ownership is in the parent gateway, not the agent.
     """
-    # Check that research_agent imports MCP SDK components
     import agents.research_agent as research_module
+    import security.mcp_gateway as gateway_module
+    import inspect
     
-    # Verify MCP SDK imports exist
-    assert hasattr(research_module, 'ClientSession'), "ClientSession not imported in research_agent"
-    assert hasattr(research_module, 'StdioServerParameters'), "StdioServerParameters not imported in research_agent"
-    assert hasattr(research_module, 'stdio_client'), "stdio_client not imported in research_agent"
-    
-    # Verify call_mcp_tool function exists and uses MCP
-    assert hasattr(research_module, 'call_mcp_tool'), "call_mcp_tool function not found"
+    assert hasattr(gateway_module, 'ClientSession')
+    assert hasattr(gateway_module, 'StdioServerParameters')
+    assert hasattr(gateway_module, 'stdio_client')
+    assert not hasattr(research_module, 'ClientSession')
+    assert not hasattr(research_module, 'StdioServerParameters')
+    assert not hasattr(research_module, 'stdio_client')
+    assert 'issue_authorization_context' not in inspect.signature(
+        research_module.research_agent
+    ).parameters
     
     # Check that it does NOT directly import server modules
-    import inspect
     source = inspect.getsource(research_module)
     
     # These imports should NOT exist if using MCP protocol
@@ -153,9 +155,8 @@ def test_research_agent_uses_mcp():
     assert "import web_search_server" not in source, \
         "research_agent directly imports web_search_server (not using MCP)"
     
-    print("[PASS] research_agent uses MCP SDK (ClientSession, StdioServerParameters, stdio_client)")
-    print("[PASS] research_agent does NOT directly import server modules")
-    print("[PASS] research_agent implements call_mcp_tool() for MCP communication")
+    print("[PASS] parent gateway owns MCP SDK transport")
+    print("[PASS] research_agent returns structured requests without MCP capability")
 
 
 if __name__ == "__main__":

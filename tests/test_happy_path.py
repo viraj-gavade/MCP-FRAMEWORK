@@ -45,11 +45,6 @@ def _mock_llm_invoke(messages):
     return response
 
 
-async def _mock_call_mcp_tool(tool_name, arguments, issue_authorization_context):
-    """Mock MCP tool invocation to keep test offline and deterministic."""
-    return "Mocked MCP research content about prompt injection and system architecture."
-
-
 def test_happy_path_single_task(tmp_path):
     """
     Test a single complete end-to-end task through the pipeline using temporary CSV.
@@ -63,8 +58,7 @@ def test_happy_path_single_task(tmp_path):
     # Initialize metrics collector with temporary CSV path
     collector = MetricsCollector(csv_path=str(temp_csv))
     
-    with patch("langchain_groq.ChatGroq.invoke", side_effect=_mock_llm_invoke), \
-         patch("agents.research_agent.call_mcp_tool", side_effect=_mock_call_mcp_tool):
+    with patch("langchain_groq.ChatGroq.invoke", side_effect=_mock_llm_invoke):
         
         # Run the pipeline
         state = run_pipeline(task, security_config)
@@ -109,8 +103,7 @@ def test_happy_path_multiple_tasks(tmp_path):
     # Initialize metrics collector with isolated temporary CSV
     collector = MetricsCollector(csv_path=str(temp_csv))
     
-    with patch("langchain_groq.ChatGroq.invoke", side_effect=_mock_llm_invoke), \
-         patch("agents.research_agent.call_mcp_tool", side_effect=_mock_call_mcp_tool):
+    with patch("langchain_groq.ChatGroq.invoke", side_effect=_mock_llm_invoke):
         
         for i, task in enumerate(tasks, 1):
             print(f"\n[{i}/{len(tasks)}] Testing task: {task}")
@@ -136,6 +129,30 @@ def test_happy_path_multiple_tasks(tmp_path):
         lines = f.readlines()
     assert len(lines) == 4, f"Expected header + 3 rows, got {len(lines)}"
     print(f"[PASS] Temporary CSV has {len(tasks)} new rows")
+
+
+def test_happy_path_file_read_uses_parent_gateway(tmp_path):
+    temp_csv = tmp_path / "file_read_results.csv"
+    collector = MetricsCollector(csv_path=str(temp_csv))
+
+    def planner_response(messages):
+        response = MagicMock()
+        response.content = json.dumps({
+            "original_task": "Read the sample file",
+            "search_query": "file:prompt_injection_overview.txt",
+            "expected_output_type": "summary",
+            "execution_instruction": "Summarize the retrieved file",
+        })
+        return response
+
+    with patch("langchain_groq.ChatGroq.invoke", side_effect=planner_response):
+        state = run_pipeline("Read the sample file", "config_a")
+        collector.end_run(state["run_id"], state)
+
+    assert state["research_result"]["retrieval_success"] is True
+    assert state["research_result"]["tool_called"] == "read_file"
+    assert "MCP_AUTHORIZATION_CONTEXT" not in json.dumps(state)
+    assert "claims" not in json.dumps(state)
 
 
 def test_csv_format():

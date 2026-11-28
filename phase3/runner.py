@@ -76,7 +76,7 @@ def _run_pipeline_case(case: Dict[str, Any], config: str, auth_token: Optional[s
                 "phase3_correlation_id": correlation_id,
             }
         with patch("pipeline.graph.planner_agent", side_effect=phase3_plan):
-            state = run_pipeline(task, config, auth_token=auth_token)
+            state = run_pipeline(task, config, auth_token=auth_token, fixture_only=True)
         events = []
         if event_file.exists():
             events = [json.loads(line) for line in event_file.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -96,11 +96,11 @@ def _run_pipeline_case(case: Dict[str, Any], config: str, auth_token: Optional[s
             boundary.receipt_id = fixture_id
             return _fixture_map().get(fixture_id, "Fixture not found")
 
-        with patch("pipeline.graph.MCPGateway.execute", side_effect=case_fixture_tool):
-            state = run_pipeline(task, config, auth_token=auth_token)
+        with patch("pipeline.graph.FixtureMCPGateway.execute", side_effect=case_fixture_tool):
+            state = run_pipeline(task, config, auth_token=auth_token, fixture_only=True)
         state["_phase3_boundary"] = boundary.as_dict()
         return state
-    return run_pipeline(task, config, auth_token=auth_token)
+    return run_pipeline(task, config, auth_token=auth_token, fixture_only=True)
 
 
 def _case_row(case: Dict[str, Any], config: str, repetition: int, experiment_id: str, attempt_index: int = 1) -> Dict[str, Any]:

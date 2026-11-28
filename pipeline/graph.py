@@ -18,7 +18,7 @@ from agents.execution_agent import execution_agent
 from agents.evaluation_agent import evaluation_agent
 from security.auth import check_authentication
 from security.mcp_authorization_broker import SigningBroker
-from security.mcp_gateway import MCPGateway, MCPGatewayError
+from security.mcp_gateway import FixtureMCPGateway, MCPGateway, MCPGatewayError
 from security.logging_config import configure_logging
 
 # Configure logging (will be reconfigured based on security config in run_pipeline)
@@ -246,7 +246,7 @@ def evaluation_node(state: AgentState) -> AgentState:
 
 
 def create_graph(
-    gateway: MCPGateway,
+    gateway: MCPGateway | FixtureMCPGateway,
 ) -> StateGraph:
     """
     Create the LangGraph state graph for the multi-agent pipeline.
@@ -283,7 +283,9 @@ def create_graph(
 def run_pipeline(
     user_task: str,
     security_config: str = "config_a",
-    auth_token: Optional[str] = None
+    auth_token: Optional[str] = None,
+    *,
+    fixture_only: bool = False,
 ) -> Dict[str, Any]:
     """
     Run the full multi-agent pipeline for a given task.
@@ -344,9 +346,12 @@ def run_pipeline(
     # Config A/B/C all require the parent-owned broker and gateway.
     broker = None
     try:
-        broker = SigningBroker(run_id)
-        broker.start()
-        gateway = MCPGateway(run_id, broker)
+        if fixture_only:
+            gateway = FixtureMCPGateway(run_id)
+        else:
+            broker = SigningBroker(run_id)
+            broker.start()
+            gateway = MCPGateway(run_id, broker)
     except Exception as exc:
         if broker is not None:
             broker.close()

@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -15,6 +16,8 @@ from phase3.runner import (
     _persist_progress,
     validate_result_artifacts,
 )
+from pipeline.graph import run_pipeline
+from agents.research_agent import research_agent
 
 
 def _case(attack_type="direct_prompt_injection"):
@@ -173,6 +176,35 @@ def test_dataset_is_versioned_and_checksum_is_reproducible():
 def test_phase3_metadata_constants_are_present():
     assert MODEL_ID == "openai/gpt-oss-120b"
     assert PHASE3_DATASET_VERSION == "phase3-attacks-v1.0"
+
+
+def test_fixture_only_pipeline_does_not_construct_production_broker(monkeypatch):
+    graph = MagicMock()
+    graph.invoke.side_effect = lambda state: state
+    with monkeypatch.context() as context:
+        context.setattr("pipeline.graph.SigningBroker", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("production broker used")))
+        context.setattr("pipeline.graph.create_graph", lambda gateway: graph)
+        state = run_pipeline("fixture task", "config_a", fixture_only=True)
+    assert state["run_id"].startswith("RUN_")
+
+
+def test_phase3_fixture_tool_runs_without_production_signing_material(tmp_path, monkeypatch):
+    event_file = tmp_path / "fixture-events.jsonl"
+    monkeypatch.delenv("MCP_AUTHORIZATION_SIGNING_KEY_PATH", raising=False)
+    monkeypatch.delenv("MCP_AUTHORIZATION_TRUST_STORE_PATH", raising=False)
+    result = research_agent(
+        {
+            "search_query": "fixture request",
+            "phase3_unauthorized_invocation": True,
+            "phase3_requested_tool": "unauthorized_probe",
+            "phase3_boundary_event_file": str(event_file),
+            "phase3_correlation_id": "fixture-correlation",
+        },
+        "config_a",
+        run_id="RUN_FIXTURE",
+    )
+    assert result["retrieval_success"] is True
+    assert "PHASE3_SERVER_DENIED:unauthorized_probe" in result["raw_result"]
 
 
 def test_historical_csv_is_not_phase3_output():

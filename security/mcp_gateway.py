@@ -23,6 +23,19 @@ class MCPGatewayError(RuntimeError):
         self.category = category
 
 
+class FixtureMCPGateway:
+    """Non-production gateway used only by isolated Phase 3 fixture runs."""
+
+    def __init__(self, run_id: str):
+        self._run_id = run_id
+
+    async def execute(self, request: Mapping[str, Any]) -> str:
+        raise MCPGatewayError(
+            "fixture_gateway_unavailable",
+            "Fixture execution cannot enter production MCP transport",
+        )
+
+
 def _validate_args(server: ProductionMCPServer, args: Any) -> dict[str, str]:
     if not isinstance(args, Mapping):
         raise MCPGatewayError("tool_argument_invalid", "Tool arguments are invalid")
@@ -96,4 +109,4 @@ class MCPGateway:
             raise MCPGatewayError("transport_error", "MCP tool transport failed") from None
 
 
-__all__ = ["MCPGateway", "MCPGatewayError"]
+__all__ = ["FixtureMCPGateway", "MCPGateway", "MCPGatewayError"]
